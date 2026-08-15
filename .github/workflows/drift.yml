@@ -1,0 +1,84 @@
+name: Drift detection
+
+# Somebody eventually clicks something in the console during an incident. Without a
+# scheduled check, the first anyone hears of it is an unrelated pull request whose plan
+# proposes a surprising destroy.
+#
+# This reuses the same plan workflow the pull-request pipeline uses, with
+# fail_on_changes so a non-empty plan is a failure rather than an expectation. Running
+# the same code path means drift detection cannot silently diverge from what is actually
+# planned on a pull request.
+
+on:
+  schedule:
+    - cron: "0 7 * * 1-5" # weekday mornings, before anyone starts changing things
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [dev, prod]
+    uses: Saikiran6650/github-actions-reusable-workflows/.github/workflows/terraform-plan.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    with:
+      environment: ${{ matrix.environment }}
+      working_directory: environments/${{ matrix.environment }}
+      role_arn: ${{ vars.AWS_PLAN_ROLE_ARN }}
+      # There is no pull request on a schedule, so there is nothing to comment on.
+      comment_on_pr: false
+      fail_on_changes: true
+
+  report:
+    name: Report drift
+    needs: [detect]
+    # Runs only when the plan job failed, which under fail_on_changes means drift.
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update the drift issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Infrastructure drift detected';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              'A scheduled plan found differences between Terraform state and reality.',
+              '',
+              `Run: ${runUrl}`,
+              '',
+              'Expand the plan output in the run log to see what changed. Either reconcile the',
+              'change into code, or apply to revert it — but decide, rather than leaving it.',
+            ].join('\n');
+
+            // Reuse the open issue rather than filing a new one every weekday morning.
+            const { data: open } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'drift',
+            });
+            const existing = open.find(i => i.title === title);
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: existing.number, body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title, body, labels: ['drift'],
+              });
+            }

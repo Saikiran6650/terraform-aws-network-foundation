@@ -1,0 +1,25 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is gitignored.
+#
+# None of these values are secret, but the bucket name embeds an account identifier,
+# so the example is what gets committed rather than the real file.
+
+region = "us-east-1"
+
+# S3 bucket names are globally unique across all AWS accounts. Append your account ID
+# or another distinguishing string.
+state_bucket_name = "tfstate-CHANGEME-123456789012"
+
+lock_table_name = "terraform-state-locks"
+
+github_owner = "Saikiran6650"
+
+github_repositories = [
+  "terraform-aws-network-foundation",
+  "terraform-aws-three-tier-app",
+]
+
+apply_branch = "main"
+
+# Set to false if this AWS account already has a GitHub OIDC provider, and supply its ARN.
+create_github_oidc_provider       = true
+existing_github_oidc_provider_arn = null
